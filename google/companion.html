@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#0b0d13">
+    <meta name="description" content="A local companion app for Shadow of Eldoria. Review your character, inventory, quests, and world progress.">
+    <title>Eldoria Companion</title>
+    <link rel="stylesheet" href="companion.css">
+</head>
+<body>
+    <div class="app">
+        <aside class="sidebar">
+            <a class="brand" href="#overview" aria-label="Eldoria Companion overview">
+                <img src="assets/eldoria_emblem.png" alt="">
+                <span>
+                    <span class="brand-name">Shadow of Eldoria</span>
+                    <span class="brand-subtitle">Adventurer companion</span>
+                </span>
+            </a>
+            <p class="nav-label">Your journey</p>
+            <nav class="side-nav" aria-label="Companion sections">
+                <button class="nav-button" type="button" data-section="overview" aria-current="page"><span class="nav-icon" aria-hidden="true">⌂</span>Overview</button>
+                <button class="nav-button" type="button" data-section="character"><span class="nav-icon" aria-hidden="true">◈</span>Character</button>
+                <button class="nav-button" type="button" data-section="inventory"><span class="nav-icon" aria-hidden="true">◇</span>Inventory</button>
+                <button class="nav-button" type="button" data-section="quests"><span class="nav-icon" aria-hidden="true">✦</span>Guild &amp; quests</button>
+                <button class="nav-button" type="button" data-section="world"><span class="nav-icon" aria-hidden="true">◎</span>World atlas</button>
+            </nav>
+            <div class="sidebar-bottom">
+                <div class="privacy-note"><span class="privacy-dot"></span><span>Your save is read locally. Nothing is uploaded.</span></div>
+                <span class="side-version">V12 SAVE COMPANION</span>
+            </div>
+        </aside>
+
+        <main class="main">
+            <header class="topbar">
+                <div>
+                    <p class="page-kicker">ADVENTURER'S COMPANION / <span id="sectionLabel">OVERVIEW</span></p>
+                    <h1 id="pageTitle">Your journey, in view.</h1>
+                </div>
+                <div class="top-actions">
+                    <button class="action-button" id="importButton" type="button">Import game save</button>
+                    <button class="action-button" id="backupButton" type="button" disabled>Export companion backup</button>
+                </div>
+            </header>
+
+            <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+            <div class="content" id="content"></div>
+            <input id="saveFile" type="file" accept=".txt,text/plain" hidden>
+        </main>
+    </div>
+
+    <script>
+        const STORAGE_KEY = "eldoria-companion-v1";
+        const ranks = ["Bronze", "Silver", "Gold", "Platinum", "Diamond", "Mythic"];
+        const classes = ["", "Warrior", "Mage", "Rogue", "Paladin"];
+        const chapters = [
+            { number: 1, title: "The First Step", place: "Eldoria Village", story: "Travelers have begun disappearing near the Whispering Forest." },
+            { number: 2, title: "The Guardian", place: "Whispering Forest", story: "An ancient guardian blocks a sealed mountain path." },
+            { number: 3, title: "The Ashen Mountains", place: "Ashen Mountains", story: "Ashen warriors and living stone creatures roam the slopes." },
+            { number: 4, title: "The Buried Citadel", place: "Citadel Ruins", story: "The ruins hold records of experiments that should never have existed." },
+            { number: 5, title: "The Abyssal Gate", place: "Abyssal Gate", story: "The seal is weakening, and something beyond it is becoming aware." },
+            { number: 6, title: "Shadow of Eldoria", place: "Final Abyss", story: "The ancient kingdom built the Abyss to imprison a creature it could not destroy." }
+        ];
+        const maps = [
+            { chapter: 1, title: "Eldoria Village", story: "Your home base for character, inventory, guild, crafting, and travel services.", enemies: [], boss: "", unlock: () => true },
+            { chapter: 2, title: "Whispering Forest", story: "The forest is older than Eldoria. Its guardian protects a warning, not treasure.", enemies: ["Ash Wolf", "Forest Sprite", "Wild Boar"], boss: "Forest Guardian", unlock: () => true, flag: "guardian" },
+            { chapter: 3, title: "Ashen Mountains", story: "Smoke covers the mountain road. The further you climb, the more deliberate the danger becomes.", enemies: ["Ashen Bandit", "Ashen Mage", "Mountain Wraith", "Lava Golem", "Ash Marauder"], boss: "Ashen Mountain Warden", unlock: save => save.guardian || save.chapter >= 3, flag: "warden" },
+            { chapter: 4, title: "Citadel Ruins", story: "Ancient records and a relic point toward experiments buried in the ruins.", enemies: ["Citadel Knight", "Grave Mage", "Cursed Sentinel", "Relic Devourer", "Citadel Elite"], boss: "Citadel Guardian", unlock: save => save.warden || save.chapter >= 4, flag: "citadel" },
+            { chapter: 5, title: "Abyssal Gate", story: "The seal is weakening. Something beyond the gate is becoming aware of you.", enemies: ["Abyss Stalker", "Void Mage", "Abyssal Knight", "Abyssal Beast", "Abyss Elite"], boss: "", unlock: save => save.citadel || save.chapter >= 5 },
+            { chapter: 6, title: "Final Abyss", story: "The Abyss holds a creature the ancient kingdom could not destroy.", enemies: ["Abyssal Dragon"], boss: "Abyssal Dragon", unlock: save => save.dragon || save.chapter >= 6, flag: "dragon" }
+        ];
+        const guildQuests = [
+            { id: "HUNT", title: "Wolf Hunt", desc: "Defeat 5 Ash Wolves.", rank: 0, chapter: 1, target: 5, gold: 180, exp: 100, sp: 1 },
+            { id: "PATROL", title: "Road Patrol", desc: "Defeat 3 forest enemies.", rank: 0, chapter: 1, target: 3, gold: 140, exp: 80, sp: 1 },
+            { id: "ELITE", title: "Elite Threat", desc: "Defeat 1 elite enemy.", rank: 1, chapter: 2, target: 1, gold: 300, exp: 220, sp: 2 },
+            { id: "MINE", title: "Abandoned Mine", desc: "Defeat 4 mountain enemies.", rank: 1, chapter: 3, target: 4, gold: 350, exp: 250, sp: 2 },
+            { id: "MARAUDER", title: "Ashen Marauder", desc: "Defeat the Ashen Mountain Warden.", rank: 2, chapter: 3, target: 1, gold: 600, exp: 450, sp: 3 },
+            { id: "UNDEAD", title: "Citadel Cleansing", desc: "Defeat 5 citadel enemies.", rank: 2, chapter: 4, target: 5, gold: 650, exp: 500, sp: 3 },
+            { id: "CHAMPION", title: "Citadel Champion", desc: "Defeat the Citadel Guardian.", rank: 3, chapter: 4, target: 1, gold: 1000, exp: 850, sp: 4 },
+            { id: "GATE", title: "Gate Investigation", desc: "Enter the Abyssal Gate.", rank: 3, chapter: 5, target: 1, gold: 1200, exp: 900, sp: 4 },
+            { id: "ABYSS", title: "Abyss Hunter", desc: "Defeat 3 Abyss creatures.", rank: 4, chapter: 5, target: 3, gold: 1800, exp: 1500, sp: 5 },
+            { id: "DRAGON", title: "Legend of Eldoria", desc: "Defeat the Abyssal Dragon.", rank: 5, chapter: 6, target: 1, gold: 5000, exp: 5000, sp: 10 }
+        ];
+
+        let state = { save: null, sourceName: "", pins: [] };
+        let activeSection = "overview";
+        let inventoryFilter = "all";
+        let inventoryQuery = "";
+        let questFilter = "all";
+        let noticeTimer = 0;
+
+        const content = document.getElementById("content");
+        const notice = document.getElementById("notice");
+        const saveFile = document.getElementById("saveFile");
+        const backupButton = document.getElementById("backupButton");
+
+        function escapeHTML(value) {
+            return String(value).replace(/[&<>"']/g, character => ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                '"': "&quot;",
+                "'": "&#39;"
+            })[character]);
+        }
+
+        function showNotice(message, type) {
+            window.clearTimeout(noticeTimer);
+            notice.textContent = message;
+            notice.className = type === "error" ? "notice error" : "notice";
+            notice.hidden = false;
+            noticeTimer = window.setTimeout(() => { notice.hidden = true; }, 6500);
+        }
+
+        function tokenize(line) {
+            const result = [];
+            let index = 0;
+            while (index < line.length) {
+                while (/\s/.test(line[index] || "")) index++;
+                if (index >= line.length) break;
+
+                if (line[index] === '"') {
+                    index++;
+                    let value = "";
+                    let closed = false;
+                    while (index < line.length) {
+                        const character = line[index++];
+                        if (character === '"') {
+                            closed = true;
+                            break;
+                        }
+                        if (character === "\\" && index < line.length) {
+                            const escaped = line[index++];
+                            const escapes = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", '"': '"', "\\": "\\" };
+                            value += Object.prototype.hasOwnProperty.call(escapes, escaped) ? escapes[escaped] : escaped;
+                        } else {
+                            value += character;
+                        }
+                    }
+                    if (!closed) throw new Error("The save file contains an unfinished quoted value.");
+                    result.push(value);
+                } else {
+                    const start = index;
+                    while (index < line.length && !/\s/.test(line[index])) index++;
+                    const value = line.slice(start, index);
+                    result.push(/^-?\d+$/.test(value) ? Number(value) : value);
+                }
+            }
+            return result;
+        }
+
+        function parseSaveFile(text) {
+            const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+            let cursor = 0;
+
+            function nextLine() {
+                while (cursor < lines.length && lines[cursor].trim() === "") cursor++;
+                if (cursor >= lines.length) throw new Error("The save file ended before all sections were read.");
+                return lines[cursor++];
+            }
+
+            function record(expected, label) {
+                const values = tokenize(nextLine());
+                if (values.length !== expected) throw new Error(`The ${label} section is incomplete or malformed.`);
+                return values;
+            }
+
+            function integer(value, label, min, max) {
+                if (!Number.isInteger(value) || value < min || value > max) {
+                    throw new Error(`The ${label} value in this save is invalid.`);
+                }
+                return value;
+            }
+
+            function boolean(value, label) {
+                return integer(value, label, 0, 1) === 1;
+            }
+
+            function count(label) {
+                const values = record(1, `${label} count`);
+                return integer(values[0], `${label} count`, 0, 10000);
+            }
+
+            const version = nextLine().trim();
+            if (version !== "ELDORIA_SAVE_V12" && version !== "ELDORIA_SAVE_V11") {
+                throw new Error("Unsupported save version. Choose an ELDORIA_SAVE_V11 or V12 .txt save.");
+            }
+
+            const playerValues = tokenize(nextLine());
+            if (playerValues.length < 33 || classes[playerValues[1]] === undefined || !classes[playerValues[1]]) {
+                throw new Error("The player section in this save is incomplete.");
+            }
+            const numberFields = [
+                "job", "level", "exp", "nextExp", "maxHp", "hp", "maxMp", "mp", "maxStamina", "stamina",
+                "attack", "defense", "magic", "speed", "gold", "skillPoints", "chapter", "respawns",
+                "guildRank", "guildPoints", "arenaRank", "evolution", "guardian", "warden", "citadel",
+                "dragon", "wolves", "mountainKills", "eliteKills", "bossKills"
+            ];
+            for (let index = 0; index < numberFields.length; index++) {
+                if (!Number.isInteger(playerValues[index + 1])) {
+                    throw new Error("The player statistics in this save are malformed.");
+                }
+            }
+
+            const player = {
+                name: String(playerValues[0]),
+                job: classes[playerValues[1]],
+                level: playerValues[2],
+                exp: playerValues[3],
+                nextExp: playerValues[4],
+                maxHp: playerValues[5],
+                hp: playerValues[6],
+                maxMp: playerValues[7],
+                mp: playerValues[8],
+                maxStamina: playerValues[9],
+                stamina: playerValues[10],
+                attack: playerValues[11],
+                defense: playerValues[12],
+                magic: playerValues[13],
+                speed: playerValues[14],
+                gold: playerValues[15],
+                skillPoints: playerValues[16],
+                chapter: playerValues[17],
+                respawns: playerValues[18],
+                guildRank: playerValues[19],
+                guildPoints: playerValues[20],
+                arenaRank: playerValues[21],
+                evolution: playerValues[22],
+                guardian: Boolean(playerValues[23]),
+                warden: Boolean(playerValues[24]),
+                citadel: Boolean(playerValues[25]),
+                dragon: Boolean(playerValues[26]),
+                wolves: playerValues[27],
+                mountainKills: playerValues[28],
+                eliteKills: playerValues[29],
+                bossKills: playerValues[30],
+                evolutionPath: String(playerValues[31]),
+                skillPowerBuff: version === "ELDORIA_SAVE_V12" ? playerValues[33] : 0,
+                healingBuff: version === "ELDORIA_SAVE_V12" ? playerValues[34] : 0
+            };
+            const historyCountIndex = 32;
+            const historyCount = integer(playerValues[historyCountIndex], "evolution history count", 0, 100);
+            const historyStart = version === "ELDORIA_SAVE_V12" ? 37 : 33;
+            if (playerValues.length !== historyStart + historyCount) {
+                throw new Error("The evolution history in this save is incomplete.");
+            }
+            player.evolutionHistory = playerValues.slice(historyStart).map(String);
+            player.chapter = Math.max(1, Math.min(6, player.chapter));
+            player.guildRank = Math.max(0, Math.min(5, player.guildRank));
+            player.arenaRank = Math.max(0, Math.min(5, player.arenaRank));
+
+            const items = [];
+            for (let index = 0, total = count("inventory"); index < total; index++) {
+                const values = record(4, "inventory item");
+                items.push({ name: String(values[0]), desc: String(values[1]), qty: integer(values[2], "item quantity", 0, 1000000), value: integer(values[3], "item value", 0, 100000000) });
+            }
+
+            const gear = [];
+            for (let index = 0, total = count("equipment"); index < total; index++) {
+                const values = record(10, "equipment");
+                gear.push({
+                    name: String(values[0]), desc: String(values[1]), attack: values[2], defense: values[3],
+                    magic: values[4], speed: values[5], hp: values[6], mp: values[7],
+                    buff: String(values[8]), equipped: Boolean(values[9])
+                });
+            }
+
+            const titles = [];
+            for (let index = 0, total = count("titles"); index < total; index++) {
+                titles.push(String(record(1, "title")[0]));
+            }
+
+            const tree = {};
+            for (let index = 0, total = count("skill tree"); index < total; index++) {
+                const values = record(2, "skill tree");
+                tree[String(values[0])] = integer(values[1], "skill tree level", 0, 5);
+            }
+
+            const quests = [];
+            for (let index = 0, total = count("quests"); index < total; index++) {
+                const values = record(12, "quest");
+                quests.push({
+                    id: String(values[0]), title: String(values[1]), desc: String(values[2]),
+                    reqRank: values[3], reqChapter: values[4],
+                    target: values[5], progress: values[6], gold: values[7],
+                    exp: values[8], sp: values[9],
+                    active: Boolean(values[10]), done: Boolean(values[11])
+                });
+            }
+
+            if (lines.slice(cursor).some(line => line.trim() !== "")) {
+                throw new Error("This save has extra data the companion does not recognize.");
+            }
+
+            return { version, player, items, gear, titles, tree, quests };
+        }
+
+        function isStoredState(value) {
+            return value && typeof value === "object" &&
+                Array.isArray(value.pins) &&
+                (value.save === null || (
+                    value.save && typeof value.save === "object" &&
+                    value.save.player && Array.isArray(value.save.items) &&
+                    Array.isArray(value.save.gear) && Array.isArray(value.save.quests)
+                ));
+        }
+
+        function persistState(showError) {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                return true;
+            } catch (error) {
+                if (showError) showNotice("Browser storage is unavailable. Your changes remain on this page; export a companion backup to keep them.", "error");
+                return false;
+            }
+        }
+
+        function restoreState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) return;
+                const stored = JSON.parse(raw);
+                if (!isStoredState(stored)) throw new Error("The saved companion data has an unexpected format.");
+                state = { save: stored.save, sourceName: String(stored.sourceName || ""), pins: stored.pins.map(String) };
+            } catch (error) {
+                showNotice("Saved companion data could not be read. Import your game save again to continue.", "error");
+            }
+        }
+
+        function rankName(rank) {
+            return ranks[Math.max(0, Math.min(ranks.length - 1, Number(rank) || 0))];
+        }
+
+        function chapterName(number) {
+            const chapter = chapters.find(entry => entry.number === number);
+            return chapter ? chapter.title : chapters[0].title;
+        }
+
+        function isMaterial(name) {
+            const keys = ["Fang", "Hide", "Metal", "Stone", "Dust", "Bone", "Essence", "Fragment", "Core", "Crystal", "Shard", "Relic", "Sigil", "Bark"];
+            return keys.some(key => name.includes(key));
+        }
+
+        function showImportPicker() {
+            saveFile.click();
+        }
+
+        function activeQuestCount(save) {
+            return save.quests.filter(quest => quest.active && !quest.done).length;
+        }
+
+        function emptyState(message) {
+            return `<div class="empty-state"><div><div class="empty-mark" aria-hidden="true">✦</div><h3>No save loaded yet</h3><p>${escapeHTML(message)}</p><button class="button-primary" type="button" data-action="import">Import a V11 / V12 save</button></div></div>`;
+        }
+
+        function renderOverview() {
+            const save = state.save;
+            if (!save) {
+                return `
+                    <section class="welcome">
+                        <div class="welcome-copy">
+                            <p class="eyebrow">A companion for your adventure</p>
+                            <h2>Keep your story<br><span>close at hand.</span></h2>
+                            <p>Bring in an Eldoria V11 or V12 save to see your character, gear, guild quests, and chapter unlocks in one place. Your game save is never edited.</p>
+                            <div class="welcome-actions">
+                                <button class="button-primary" type="button" data-action="import">Import game save</button>
+                                <button class="button-quiet" type="button" data-section="world">Browse the atlas</button>
+                            </div>
+                        </div>
+                    </section>
+                    <div class="stats-grid" style="margin-top:16px">
+                        <article class="stat-card"><span class="stat-label">Character dossier</span><span class="stat-value">Class &amp; stats</span></article>
+                        <article class="stat-card"><span class="stat-label">Pack inventory</span><span class="stat-value">Items &amp; gear</span></article>
+                        <article class="stat-card"><span class="stat-label">Guild board</span><span class="stat-value">Quests &amp; rewards</span></article>
+                        <article class="stat-card"><span class="stat-label">World atlas</span><span class="stat-value">Chapters &amp; bosses</span></article>
+                    </div>
+                    <div class="privacy-callout">Save parsing happens in this browser tab. It does not connect to the game or upload your file.</div>`;
+            }
+
+            const player = save.player;
+            const percent = player.nextExp > 0 ? Math.max(0, Math.min(100, player.exp / player.nextExp * 100)) : 0;
+            const currentChapter = chapters[player.chapter - 1];
+            const activeCount = activeQuestCount(save);
+            const recentQuests = save.quests.filter(quest => quest.active || quest.done).slice(0, 3);
+            const activeMapCount = maps.filter(map => map.unlock(save)).length;
+            return `
+                <section class="dashboard-head">
+                    <div>
+                        <p class="eyebrow">${escapeHTML(save.version.replace("ELDORIA_SAVE_", ""))} SAVE IMPORTED</p>
+                        <h2>Welcome back, ${escapeHTML(player.name)}.</h2>
+                        <p>${escapeHTML(player.job)} · Level ${player.level} · ${escapeHTML(currentChapter.title)}</p>
+                    </div>
+                    <span class="chapter-chip">Chapter ${player.chapter} / 6</span>
+                </section>
+                <section class="stats-grid" aria-label="Character summary">
+                    <article class="stat-card"><span class="stat-label">Health</span><span class="stat-value">${player.hp}<small style="font:12px Arial;color:var(--muted)"> / ${player.maxHp}</small></span></article>
+                    <article class="stat-card"><span class="stat-label">Gold</span><span class="stat-value">${player.gold.toLocaleString()}</span></article>
+                    <article class="stat-card"><span class="stat-label">Guild rank</span><span class="stat-value">${escapeHTML(rankName(player.guildRank))}</span></article>
+                    <article class="stat-card"><span class="stat-label">Active quests</span><span class="stat-value">${activeCount}</span></article>
+                </section>
+                <div class="two-column">
+                    <section class="panel">
+                        <div class="panel-heading"><h3>Adventurer's record</h3><button class="text-link" type="button" data-section="character">Full profile</button></div>
+                        <div class="progress-row">
+                            <div class="progress-meta"><span>Level ${player.level} experience</span><span>${player.exp.toLocaleString()} / ${player.nextExp.toLocaleString()} EXP</span></div>
+                            <div class="progress-track" role="progressbar" aria-label="Experience progress" aria-valuenow="${Math.round(percent)}" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill" style="width:${percent}%"></div></div>
+                        </div>
+                        <div class="rank-row">
+                            <span class="tag">Arena · ${escapeHTML(rankName(player.arenaRank))}</span>
+                            <span class="tag">${player.skillPoints} skill points</span>
+                            <span class="tag">${activeMapCount} areas open</span>
+                        </div>
+                        <div class="progress-row">
+                            <div class="progress-meta"><span>Current chapter</span><span>${escapeHTML(currentChapter.place)}</span></div>
+                            <div class="progress-track"><div class="progress-fill" style="width:${Math.round(player.chapter / 6 * 100)}%"></div></div>
+                        </div>
+                    </section>
+                    <section class="panel">
+                        <div class="panel-heading"><h3>Quest journal</h3><button class="text-link" type="button" data-section="quests">Open journal</button></div>
+                        ${recentQuests.length ? `<div class="quick-list">${recentQuests.map(quest => `<div class="quick-item"><div><strong>${escapeHTML(quest.title)}</strong><small>${quest.progress} / ${quest.target} · ${quest.done ? "Complete" : quest.active ? "In progress" : "Available"}</small></div><span class="status-text${quest.done ? "" : " locked"}">${quest.done ? "Done" : quest.active ? "Active" : "Open"}</span></div>`).join("")}</div>` : `<p class="empty-inline">No guild quests are recorded in this save. Visit the guild in game to accept one.</p>`}
+                    </section>
+                </div>
+                <div class="privacy-callout">Loaded from ${escapeHTML(state.sourceName || "local save")}. Companion pins and imported data stay in this browser; the game save file is unchanged.</div>`;
+        }
+
+        function renderCharacter() {
+            const save = state.save;
+            if (!save) return emptyState("Import a game save to view your class, level, combat stats, evolution path, and skill tree.");
+            const player = save.player;
+            const progress = player.nextExp ? Math.max(0, Math.min(100, player.exp / player.nextExp * 100)) : 0;
+            const stats = [
+                ["Attack", player.attack], ["Defense", player.defense], ["Magic", player.magic], ["Speed", player.speed],
+                ["Stamina", `${player.stamina} / ${player.maxStamina}`], ["Skill points", player.skillPoints],
+                ["Guild rank", rankName(player.guildRank)], ["Arena rank", rankName(player.arenaRank)],
+                ["Evolution", `${player.evolution} / 3`]
+            ];
+            const treeEntries = Object.entries(save.tree);
+            return `
+                <div class="page-intro"><p class="eyebrow">ADVENTURER PROFILE</p><h2 class="section-title">${escapeHTML(player.name)}</h2><p>Level ${player.level} ${escapeHTML(player.job)} · ${escapeHTML(player.evolutionPath)} · ${escapeHTML(save.version.replace("ELDORIA_SAVE_", ""))} save</p></div>
+                <section class="panel" style="margin-bottom:14px">
+                    <div class="panel-heading"><h3>Vitality &amp; progression</h3><span class="tag">Chapter ${player.chapter}</span></div>
+                    <div class="profile-grid">
+                        <div class="profile-stat"><span>Health</span><strong>${player.hp} / ${player.maxHp}</strong></div>
+                        <div class="profile-stat"><span>Mana</span><strong>${player.mp} / ${player.maxMp}</strong></div>
+                        <div class="profile-stat"><span>Stamina</span><strong>${player.stamina} / ${player.maxStamina}</strong></div>
+                    </div>
+                    <div class="progress-row"><div class="progress-meta"><span>Experience to next level</span><span>${player.exp.toLocaleString()} / ${player.nextExp.toLocaleString()} EXP</span></div><div class="progress-track"><div class="progress-fill" style="width:${progress}%"></div></div></div>
+                </section>
+                <section class="panel" style="margin-bottom:14px">
+                    <div class="panel-heading"><h3>Combat record</h3><span class="tag">${player.gold.toLocaleString()} gold</span></div>
+                    <div class="profile-grid">${stats.map(([label, value]) => `<div class="profile-stat"><span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong></div>`).join("")}</div>
+                    <div class="rank-row"><span class="tag">Skill power +${player.skillPowerBuff}%</span><span class="tag">Healing +${player.healingBuff}%</span><span class="tag">${player.bossKills} boss victories</span><span class="tag">${player.respawns} respawns</span></div>
+                </section>
+                <section class="panel">
+                    <div class="panel-heading"><h3>Skill tree</h3><span class="tag">${treeEntries.length} nodes</span></div>
+                    ${treeEntries.length ? `<div class="tree-grid">${treeEntries.map(([name, level]) => `<div class="tree-node"><header><span>${escapeHTML(name)}</span><span>${level} / 5</span></header><div class="node-pips" aria-label="${level} of 5 levels">${Array.from({ length: 5 }, (_, index) => `<i class="${index < level ? "filled" : ""}"></i>`).join("")}</div></div>`).join("")}</div>` : `<p class="empty-inline">No skill tree data was found in this save.</p>`}
+                    ${player.evolutionHistory.length ? `<div class="subsection"><h3>Evolution history</h3></div><div class="rank-row">${player.evolutionHistory.map((entry, index) => `<span class="tag">Stage ${index + 1} · ${escapeHTML(entry)}</span>`).join("")}</div>` : ""}
+                    ${save.titles.length ? `<div class="subsection"><h3>Titles</h3></div><div class="rank-row">${save.titles.map(title => `<span class="tag">${escapeHTML(title)}</span>`).join("")}</div>` : ""}
+                </section>`;
+        }
+
+        function inventoryItemsMarkup() {
+            const save = state.save;
+            if (!save) return `<div class="empty-inline">Import a save to inspect its item pouch.</div>`;
+            const query = inventoryQuery.trim().toLowerCase();
+            const items = save.items.filter(item => {
+                const material = isMaterial(item.name);
+                const categoryMatch = inventoryFilter === "all" ||
+                    (inventoryFilter === "materials" && material) ||
+                    (inventoryFilter === "consumables" && !material);
+                const queryMatch = !query || `${item.name} ${item.desc}`.toLowerCase().includes(query);
+                return categoryMatch && queryMatch;
+            });
+            if (!items.length) return `<div class="empty-inline">No items match this view.</div>`;
+            return `<div class="inventory-layout">${items.map(item => `<article class="inventory-card"><div><h3>${escapeHTML(item.name)}</h3><p>${escapeHTML(item.desc)}</p></div><div class="inventory-meta">${isMaterial(item.name) ? "Material" : "Consumable"}<br>Value ${item.value.toLocaleString()} G</div><div class="qty">× ${item.qty}</div></article>`).join("")}</div>`;
+        }
+
+        function gearMarkup(save) {
+            if (!save.gear.length) return `<p class="empty-inline">No crafted gear is recorded in this save.</p>`;
+            return `<div class="inventory-layout">${save.gear.map(item => `<article class="inventory-card"><div><h3>${escapeHTML(item.name)}${item.equipped ? ` <span class="status-text">Equipped</span>` : ""}</h3><p>${escapeHTML(item.desc)}${item.buff ? ` · ${escapeHTML(item.buff)}` : ""}</p></div><div class="inventory-meta">ATK +${item.attack} · DEF +${item.defense}<br>MAG +${item.magic} · SPD +${item.speed}<br>HP +${item.hp} · MP +${item.mp}</div><div class="qty">${item.equipped ? "Worn" : "Gear"}</div></article>`).join("")}</div>`;
+        }
+
+        function renderInventory() {
+            const save = state.save;
+            if (!save) return emptyState("Import a game save to search consumables and materials, review crafted gear, and check its equipped status.");
+            const active = name => inventoryFilter === name ? "true" : "false";
+            return `
+                <div class="page-intro"><p class="eyebrow">PACK &amp; EQUIPMENT</p><h2 class="section-title">Inventory</h2><p>${save.items.reduce((sum, item) => sum + item.qty, 0)} items · ${save.gear.length} pieces of crafted gear · ${save.player.gold.toLocaleString()} gold</p></div>
+                <div class="filter-bar">
+                    <div class="filters" aria-label="Filter inventory">
+                        <button class="filter-button" type="button" data-inventory-filter="all" aria-pressed="${active("all")}">All items</button>
+                        <button class="filter-button" type="button" data-inventory-filter="consumables" aria-pressed="${active("consumables")}">Consumables</button>
+                        <button class="filter-button" type="button" data-inventory-filter="materials" aria-pressed="${active("materials")}">Materials</button>
+                        <button class="filter-button" type="button" data-inventory-filter="gear" aria-pressed="${active("gear")}">Crafted gear</button>
+                    </div>
+                    <input class="search-input" id="inventorySearch" type="search" placeholder="Search items..." value="${escapeHTML(inventoryQuery)}" aria-label="Search inventory">
+                </div>
+                <section id="inventoryList" aria-live="polite">${inventoryFilter === "gear" ? gearMarkup(save) : inventoryItemsMarkup()}</section>
+                <div class="privacy-callout">Inventory is read-only. Changes made in the game appear after importing a newer save.</div>`;
+        }
+
+        function questCard(quest, source, save) {
+            const completed = Boolean(quest.done);
+            const active = Boolean(quest.active) && !completed;
+            const percent = quest.target > 0 ? Math.max(0, Math.min(100, quest.progress / quest.target * 100)) : 0;
+            const pinned = state.pins.includes(quest.id);
+            const prereq = source === "board" && save
+                ? save.player.guildRank >= quest.rank
+                : false;
+            const status = source === "save"
+                ? completed ? "Complete" : active ? "Active" : "Accepted"
+                : save ? prereq ? "Available" : `Requires ${rankName(quest.rank)} rank` : `${rankName(quest.rank)} rank`;
+            return `<article class="quest-card">
+                <div>
+                    <div class="quest-heading"><h3>${escapeHTML(quest.title)}</h3><span class="status-text${(source === "save" && !active && !completed) || (source === "board" && !prereq && save) ? " locked" : ""}">${escapeHTML(status)}</span></div>
+                    <p>${escapeHTML(quest.desc)}</p>
+                    ${source === "save" ? `<div class="quest-progress"><div class="progress-meta"><span>Progress</span><span>${quest.progress} / ${quest.target}</span></div><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div></div>` : ""}
+                    <div class="quest-rewards">Reward · ${quest.gold.toLocaleString()} G · ${quest.exp.toLocaleString()} EXP · ${quest.sp} SP</div>
+                </div>
+                <div class="quest-actions">${source === "board" ? `<span class="lock-label">${save && !prereq ? "Not yet available" : ""}</span>` : ""}<button class="pin-button" type="button" data-pin="${escapeHTML(quest.id)}" aria-pressed="${pinned}">${pinned ? "Pinned" : "Pin for planning"}</button></div>
+            </article>`;
+        }
+
+        function renderQuests() {
+            const save = state.save;
+            const savedQuests = save ? save.quests.filter(quest => {
+                if (questFilter === "active") return quest.active && !quest.done;
+                if (questFilter === "completed") return quest.done;
+                return true;
+            }) : [];
+            const filterButton = (key, label) => `<button class="filter-button" type="button" data-quest-filter="${key}" aria-pressed="${questFilter === key}">${label}</button>`;
+            const availableBoard = save
+                ? guildQuests.filter(quest => save.player.guildRank >= quest.rank)
+                : guildQuests;
+            return `
+                <div class="page-intro"><p class="eyebrow">ADVENTURER'S GUILD</p><h2 class="section-title">Quest journal</h2><p>Imported quest progress is read-only. Pin guild tasks here for personal planning; pins never change your game save.</p></div>
+                ${save ? `
+                    <div class="filter-bar"><div class="filters" aria-label="Filter saved quests">${filterButton("all", "All saved")}${filterButton("active", "Active")}${filterButton("completed", "Complete")}</div><span class="tag">${activeQuestCount(save)} active</span></div>
+                    <section class="quest-list">${savedQuests.length ? savedQuests.map(quest => questCard(quest, "save", save)).join("") : `<p class="empty-inline">No quests match this filter in the imported save.</p>`}</section>
+                ` : `<section class="panel"><div class="panel-heading"><h3>Imported quest progress</h3></div><p class="empty-inline">Import a save to see your accepted quests and completion progress.</p></section>`}
+                <div class="subsection"><h3>Guild board</h3><p>${save ? `${availableBoard.length} offers available for your guild rank` : "Guild rank requirements shown"}</p></div>
+                <section class="quest-list">${guildQuests.map(quest => questCard(quest, "board", save)).join("")}</section>
+                <div class="privacy-callout">Quest pins are stored only in this browser. The app does not connect to the game or update save files.</div>`;
+        }
+
+        function renderWorld() {
+            const save = state.save;
+            return `
+                <div class="page-intro"><p class="eyebrow">FIELD GUIDE &amp; PROGRESSION</p><h2 class="section-title">World atlas</h2><p>Six chapters trace the path from Eldoria Village to the Final Abyss. Import your save to reveal unlocked regions and defeated bosses.</p></div>
+                <section class="map-list" aria-label="Game regions">${maps.map(map => {
+                    const unlocked = save ? map.unlock(save.player) : null;
+                    const defeated = save && map.flag ? save.player[map.flag] : false;
+                    const status = !save ? "Import save to check" : !unlocked ? "Locked" : defeated ? "Boss defeated" : "Unlocked";
+                    const enemyTags = map.enemies.length ? `<div class="enemy-tags" aria-label="Known enemies">${map.enemies.map(enemy => `<span>${escapeHTML(enemy)}</span>`).join("")}</div>` : "";
+                    return `<article class="map-card${unlocked === false ? " locked" : ""}">
+                        <div class="map-top"><span class="eyebrow">CHAPTER ${map.chapter}</span><span class="status-text${unlocked === false || !save ? " locked" : ""}">${escapeHTML(status)}</span></div>
+                        <h3>${escapeHTML(map.title)}</h3><p>${escapeHTML(map.story)}</p>
+                        ${map.boss ? `<div class="quest-rewards">Boss · ${escapeHTML(map.boss)}${defeated ? " · Defeated" : ""}</div>` : ""}
+                        ${enemyTags}
+                    </article>`;
+                }).join("")}</section>
+                <div class="subsection"><h3>Chapter chronicle</h3><p>${save ? `Current chapter: ${save.player.chapter} · ${escapeHTML(chapterName(save.player.chapter))}` : "Story guide"}</p></div>
+                <section class="simple-list">${chapters.map(chapter => {
+                    const status = save ? chapter.number < save.player.chapter ? "Passed" : chapter.number === save.player.chapter ? "Current" : "Ahead" : "Chapter";
+                    return `<article class="simple-item"><div><strong>${chapter.number}. ${escapeHTML(chapter.title)}</strong><small>${escapeHTML(chapter.place)} · ${escapeHTML(chapter.story)}</small></div><span class="status-text${status === "Ahead" ? " locked" : ""}">${status}</span></article>`;
+                }).join("")}</section>`;
+        }
+
+        const sectionInfo = {
+            overview: { label: "OVERVIEW", title: "Your journey, in view.", render: renderOverview },
+            character: { label: "CHARACTER", title: "Character dossier.", render: renderCharacter },
+            inventory: { label: "INVENTORY", title: "Pack & equipment.", render: renderInventory },
+            quests: { label: "GUILD & QUESTS", title: "Guild records.", render: renderQuests },
+            world: { label: "WORLD ATLAS", title: "The road ahead.", render: renderWorld }
+        };
+
+        function setSection(section) {
+            if (!Object.prototype.hasOwnProperty.call(sectionInfo, section)) return;
+            activeSection = section;
+            document.getElementById("sectionLabel").textContent = sectionInfo[section].label;
+            document.getElementById("pageTitle").textContent = sectionInfo[section].title;
+            document.querySelectorAll(".nav-button").forEach(button => {
+                if (button.dataset.section === section) button.setAttribute("aria-current", "page");
+                else button.removeAttribute("aria-current");
+            });
+            content.innerHTML = sectionInfo[section].render();
+            backupButton.disabled = !state.save;
+        }
+
+        function updateInventoryResults() {
+            const list = document.getElementById("inventoryList");
+            if (!list) return;
+            list.innerHTML = inventoryFilter === "gear" ? gearMarkup(state.save) : inventoryItemsMarkup();
+        }
+
+        document.querySelector(".side-nav").addEventListener("click", event => {
+            const button = event.target.closest("[data-section]");
+            if (button) setSection(button.dataset.section);
+        });
+
+        content.addEventListener("click", event => {
+            const sectionButton = event.target.closest("[data-section]");
+            if (sectionButton) {
+                setSection(sectionButton.dataset.section);
+                return;
+            }
+            if (event.target.closest("[data-action='import']")) {
+                showImportPicker();
+                return;
+            }
+            const inventoryButton = event.target.closest("[data-inventory-filter]");
+            if (inventoryButton) {
+                inventoryFilter = inventoryButton.dataset.inventoryFilter;
+                setSection("inventory");
+                return;
+            }
+            const questButton = event.target.closest("[data-quest-filter]");
+            if (questButton) {
+                questFilter = questButton.dataset.questFilter;
+                setSection("quests");
+                return;
+            }
+            const pinButton = event.target.closest("[data-pin]");
+            if (pinButton) {
+                const id = pinButton.dataset.pin;
+                state.pins = state.pins.includes(id) ? state.pins.filter(item => item !== id) : [...state.pins, id];
+                persistState(true);
+                setSection("quests");
+            }
+        });
+
+        content.addEventListener("input", event => {
+            if (event.target.id === "inventorySearch") {
+                inventoryQuery = event.target.value;
+                updateInventoryResults();
+            }
+        });
+
+        document.getElementById("importButton").addEventListener("click", showImportPicker);
+        saveFile.addEventListener("change", async event => {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+            try {
+                if (file.size > 2_000_000) throw new Error("This save file is larger than the 2 MB import limit.");
+                const parsed = parseSaveFile(await file.text());
+                state.save = parsed;
+                state.sourceName = file.name;
+                state.pins = state.pins.filter(id => guildQuests.some(quest => quest.id === id));
+                const stored = persistState(false);
+                setSection(activeSection);
+                showNotice(stored
+                    ? `Imported ${file.name}. Your game save was not modified.`
+                    : `Imported ${file.name} for this session. Browser storage is unavailable; export a backup to keep it.`, stored ? "success" : "error");
+            } catch (error) {
+                showNotice(error instanceof Error ? error.message : "The save file could not be imported.", "error");
+            } finally {
+                saveFile.value = "";
+            }
+        });
+
+        backupButton.addEventListener("click", () => {
+            if (!state.save) return;
+            const backup = {
+                app: "Eldoria Companion",
+                schema: 1,
+                exportedAt: new Date().toISOString(),
+                state
+            };
+            const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "eldoria-companion-backup.json";
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            showNotice("Companion backup downloaded.", "success");
+        });
+
+        restoreState();
+        setSection("overview");
+    </script>
+</body>
+</html>
